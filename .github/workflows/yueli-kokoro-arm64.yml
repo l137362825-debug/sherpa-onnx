@@ -4,8 +4,10 @@ on:
   push:
     branches:
       - yueli-kokoro-streaming-v2.0.4
+      - yueli-kokoro-streaming-parallel-v2.0.4
     paths:
       - 'android/SherpaOnnxTtsEngine/**'
+      - 'android/SherpaOnnxTts/**'
       - 'scripts/apk/generate-tts-apk-script.py'
       - '.github/workflows/yueli-kokoro-arm64.yml'
   workflow_dispatch:
@@ -118,15 +120,15 @@ jobs:
             --ks-pass pass:testpass123 \
             --key-pass pass:testpass123 \
             --ks-key-alias yueli-test \
-            --out apks/yueli-kokoro-multilang-v1.1-arm64-signed-test.apk \
+            --out apks/yueli-kokoro-multilang-v1.1-arm64-yueli-streaming-parallel.apk \
             "$APK"
-          "$BUILD_TOOLS/apksigner" verify --verbose apks/yueli-kokoro-multilang-v1.1-arm64-signed-test.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose apks/yueli-kokoro-multilang-v1.1-arm64-yueli-streaming-parallel.apk
           rm -f yueli-test.keystore
 
       - name: Upload signed test APK
         uses: actions/upload-artifact@v4
         with:
-          name: yueli-kokoro-multilang-v1.1-arm64-signed-test
-          path: apks/yueli-kokoro-multilang-v1.1-arm64-signed-test.apk
+          name: yueli-kokoro-multilang-v1.1-arm64-yueli-streaming-parallel
+          path: apks/yueli-kokoro-multilang-v1.1-arm64-yueli-streaming-parallel.apk
           if-no-files-found: error
           retention-days: 14
