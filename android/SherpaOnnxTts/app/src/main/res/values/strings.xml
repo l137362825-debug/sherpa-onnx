@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">TTS</string>
+    <string name="app_name">月璃 Kokoro 流式版</string>
     <string name="sid_label">Speaker ID</string>
     <string name="sid_hint">0</string>
     <string name="speed_label">Speech speed (large->fast)</string>
