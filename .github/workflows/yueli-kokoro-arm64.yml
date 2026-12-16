@@ -41,7 +41,10 @@ jobs:
         run: |
           cd scripts/apk
           python3 - <<'PY'
-          import generate_tts_apk_script as gen
+          import importlib.util
+          spec = importlib.util.spec_from_file_location("gen", "./generate-tts-apk-script.py")
+          gen = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(gen)
           models = gen.get_vits_models()
           models += gen.get_piper_models()
           models += gen.get_mimic3_models()
@@ -56,7 +59,10 @@ jobs:
           print(f"Selected {target} at index {index} of {len(models)}")
           PY
           INDEX=$(python3 - <<'PY'
-          import generate_tts_apk_script as gen
+          import importlib.util
+          spec = importlib.util.spec_from_file_location("gen", "./generate-tts-apk-script.py")
+          gen = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(gen)
           models = gen.get_vits_models() + gen.get_piper_models() + gen.get_mimic3_models() + gen.get_coqui_models() + gen.get_matcha_models() + gen.get_kokoro_models() + gen.get_kitten_models() + gen.get_supertonic3_models() + gen.get_inflect_models()
           print(next(i for i, model in enumerate(models) if model.model_dir == "kokoro-multi-lang-v1_1"))
           PY
