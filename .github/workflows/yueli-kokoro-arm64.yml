@@ -1,9 +1,9 @@
-name: Yueli Kokoro full-buffer test APK
+name: Yueli Kokoro streaming test APK
 
 on:
   push:
     branches:
-      - yueli-full-audio-v2.0.3
+      - yueli-kokoro-streaming-v2.0.4
     paths:
       - 'android/SherpaOnnxTtsEngine/**'
       - 'scripts/apk/generate-tts-apk-script.py'
