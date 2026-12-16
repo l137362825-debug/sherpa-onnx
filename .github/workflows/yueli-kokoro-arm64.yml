@@ -1,0 +1,96 @@
+name: Yueli Kokoro full-buffer test APK
+
+on:
+  push:
+    branches:
+      - yueli-full-audio-v2.0.3
+    paths:
+      - 'android/SherpaOnnxTtsEngine/**'
+      - 'scripts/apk/generate-tts-apk-script.py'
+      - '.github/workflows/yueli-kokoro-arm64.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yueli-kokoro-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Python dependencies
+        run: python3 -m pip install --upgrade pip jinja2 iso639-lang
+
+      - name: Generate only Kokoro multilingual v1.1 build script
+        shell: bash
+        run: |
+          cd scripts/apk
+          python3 - <<'PY'
+          import generate_tts_apk_script as gen
+          models = gen.get_vits_models()
+          models += gen.get_piper_models()
+          models += gen.get_mimic3_models()
+          models += gen.get_coqui_models()
+          models += gen.get_matcha_models()
+          models += gen.get_kokoro_models()
+          models += gen.get_kitten_models()
+          models += gen.get_supertonic3_models()
+          models += gen.get_inflect_models()
+          target = "kokoro-multi-lang-v1_1"
+          index = next(i for i, model in enumerate(models) if model.model_dir == target)
+          print(f"Selected {target} at index {index} of {len(models)}")
+          PY
+          INDEX=$(python3 - <<'PY'
+          import generate_tts_apk_script as gen
+          models = gen.get_vits_models() + gen.get_piper_models() + gen.get_mimic3_models() + gen.get_coqui_models() + gen.get_matcha_models() + gen.get_kokoro_models() + gen.get_kitten_models() + gen.get_supertonic3_models() + gen.get_inflect_models()
+          print(next(i for i, model in enumerate(models) if model.model_dir == "kokoro-multi-lang-v1_1"))
+          PY
+          )
+          TOTAL=$(python3 - <<'PY'
+          import generate_tts_apk_script as gen
+          models = gen.get_vits_models() + gen.get_piper_models() + gen.get_mimic3_models() + gen.get_coqui_models() + gen.get_matcha_models() + gen.get_kokoro_models() + gen.get_kitten_models() + gen.get_supertonic3_models() + gen.get_inflect_models()
+          print(len(models))
+          PY
+          )
+          python3 ./generate-tts-apk-script.py --total "$TOTAL" --index "$INDEX"
+          chmod +x ./build-apk-tts-engine.sh
+          mv ./build-apk-tts-engine.sh ../..
+          cd ../..
+          # Keep this test build focused on the phone's arm64 ABI only.
+          sed -i '/\.\/build-android-armv7-eabi\.sh/d; /\.\/build-android-x86-64\.sh/d; /\.\/build-android-x86\.sh/d' ./build-apk-tts-engine.sh
+          sed -i 's/for arch in arm64-v8a armeabi-v7a x86_64 x86;/for arch in arm64-v8a;/' ./build-apk-tts-engine.sh
+          chmod +x ./build-apk-tts-engine.sh
+          grep -nE 'build-android-|for arch in' ./build-apk-tts-engine.sh
+
+      - name: Build arm64 native libraries and APK
+        shell: bash
+        run: |
+          echo "ANDROID_NDK_LATEST_HOME=$ANDROID_NDK_LATEST_HOME"
+          test -n "$ANDROID_NDK_LATEST_HOME"
+          export ANDROID_NDK="$ANDROID_NDK_LATEST_HOME"
+          export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+          ./build-apk-tts-engine.sh
+
+      - name: Upload unsigned APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: yueli-kokoro-multilang-v1.1-arm64-unsigned
+          path: apks/*.apk
+          if-no-files-found: error
+          retention-days: 14
