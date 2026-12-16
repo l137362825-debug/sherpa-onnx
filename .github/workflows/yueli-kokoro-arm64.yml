@@ -100,10 +100,33 @@ jobs:
           export ANDROID_NDK="$ANDROID_NDK_LATEST_HOME"
           ./build-apk-tts-engine.sh
 
-      - name: Upload unsigned APK
+      - name: Sign APK with temporary test key
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find apks -maxdepth 1 -name '*.apk' -print -quit)"
+          test -n "$APK"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$BUILD_TOOLS/apksigner"
+          keytool -genkeypair -v \
+            -keystore yueli-test.keystore \
+            -storepass testpass123 -keypass testpass123 \
+            -alias yueli-test -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Yueli Test,O=Local Test,C=CN"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks yueli-test.keystore \
+            --ks-pass pass:testpass123 \
+            --key-pass pass:testpass123 \
+            --ks-key-alias yueli-test \
+            --out apks/yueli-kokoro-multilang-v1.1-arm64-signed-test.apk \
+            "$APK"
+          "$BUILD_TOOLS/apksigner" verify --verbose apks/yueli-kokoro-multilang-v1.1-arm64-signed-test.apk
+          rm -f yueli-test.keystore
+
+      - name: Upload signed test APK
         uses: actions/upload-artifact@v4
         with:
-          name: yueli-kokoro-multilang-v1.1-arm64-unsigned
-          path: apks/*.apk
+          name: yueli-kokoro-multilang-v1.1-arm64-signed-test
+          path: apks/yueli-kokoro-multilang-v1.1-arm64-signed-test.apk
           if-no-files-found: error
           retention-days: 14
