@@ -8,11 +8,11 @@ android {
     compileSdk 32
 
     defaultConfig {
-        applicationId "com.k2fsa.sherpa.onnx"
+        applicationId "com.k2fsa.sherpa.onnx.yuelistreaming"
         minSdk 21
         targetSdk 32
-        versionCode 20261122
-        versionName "2.0.3"
+        versionCode 20261217
+        versionName "2.0.4-Yueli-Streaming"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
