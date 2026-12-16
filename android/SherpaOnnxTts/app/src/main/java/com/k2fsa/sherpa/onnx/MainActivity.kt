@@ -230,7 +230,7 @@ class MainActivity : AppCompatActivity() {
         }
         val uri = FileProvider.getUriForFile(
             this,
-            "com.k2fsa.sherpa.onnx.fileprovider",
+            "com.k2fsa.sherpa.onnx.yuelistreaming.fileprovider",
             file
         )
         val intent = Intent(Intent.ACTION_SEND).apply {
