@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeechService
 import android.speech.tts.Voice
 import android.util.Log
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /*
 https://developer.android.com/reference/java/util/Locale#getISO3Language()
@@ -57,6 +58,8 @@ Failed to get default language from engine com.k2fsa.sherpa.chapter5
 */
 
 class TtsService : TextToSpeechService() {
+    private val stopRequested = AtomicBoolean(false)
+
     override fun onCreate() {
         Log.i(TAG, "onCreate tts service")
         super.onCreate()
@@ -131,90 +134,86 @@ class TtsService : TextToSpeechService() {
         }
     }
 
-    override fun onStop() {}
+    override fun onStop() {
+        stopRequested.set(true)
+    }
 
     override fun onSynthesizeText(request: SynthesisRequest?, callback: SynthesisCallback?) {
-        if (request == null || callback == null) {
-            return
-        }
+        if (request == null || callback == null) return
+
+        // Reset for this request. Native inference itself is not interruptible, but generated
+        // audio is discarded if the client stops while inference is running.
+        stopRequested.set(false)
+
         val language = request.language
         val country = request.country
         val variant = request.variant
         val text = request.charSequenceText.toString()
-        // Map Android TTS speech rate (where 100 == normal) to engine speed (1.0 == normal)
-        // Allow per-request override from external apps; fallback to engine default if absent.
         val rate = runCatching { request.speechRate }.getOrDefault(-1)
         val engineSpeed = if (rate > 0) {
-            // Map 100 -> 1.0f
-            val mapped = rate / 100.0f
-            mapped.coerceIn(MIN_TTS_SPEED, MAX_TTS_SPEED)
+            (rate / 100.0f).coerceIn(MIN_TTS_SPEED, MAX_TTS_SPEED)
         } else {
-            // Fallback to current engine/global setting
             TtsEngine.speed
         }
 
-        val ret = onIsLanguageAvailable(language, country, variant)
-        if (ret == TextToSpeech.LANG_NOT_SUPPORTED) {
+        if (onIsLanguageAvailable(language, country, variant) == TextToSpeech.LANG_NOT_SUPPORTED) {
             callback.error()
-            return
-        }
-        Log.i(TAG, "text: $text, engineSpeed: $engineSpeed")
-        val tts = TtsEngine.tts!!
-
-        // Note that AudioFormat.ENCODING_PCM_FLOAT requires API level >= 24
-        // callback.start(tts.sampleRate(), AudioFormat.ENCODING_PCM_FLOAT, 1)
-
-        callback.start(tts.sampleRate(), AudioFormat.ENCODING_PCM_16BIT, 1)
-
-        if (text.isBlank() || text.isEmpty()) {
             callback.done()
             return
         }
 
-        val ttsCallback: (FloatArray) -> Int = fun(floatSamples): Int {
-            // convert FloatArray to ByteArray
-            val samples = floatArrayToByteArray(floatSamples)
-            val maxBufferSize: Int = callback.maxBufferSize
-            var offset = 0
-            while (offset < samples.size) {
-                val bytesToWrite = Math.min(maxBufferSize, samples.size - offset)
-                callback.audioAvailable(samples, offset, bytesToWrite)
-                offset += bytesToWrite
+        try {
+            val tts = TtsEngine.tts ?: throw IllegalStateException("TTS engine has not been initialized")
+            val startStatus = callback.start(tts.sampleRate(), AudioFormat.ENCODING_PCM_16BIT, 1)
+            if (startStatus != TextToSpeech.SUCCESS || stopRequested.get()) return
+
+            if (text.isBlank()) return
+
+            val genConfig = GenerationConfig(sid = TtsEngine.speakerId, speed = engineSpeed)
+            var genText = text
+            if (TtsEngine.usePhonemize) {
+                genConfig.phonemeCodepoints = TtsEngine.phonemize(text)
+                genText = ""
             }
 
-            // 1 means to continue
-            // 0 means to stop
-            return 1
-        }
+            Log.i(TAG, "Generating complete audio buffer: chars=${text.length}, speed=$engineSpeed")
+            // Use the non-callback API: finish inference into one FloatArray before delivering PCM.
+            val generated = tts.generateWithConfig(text = genText, config = genConfig)
+            val audio = generated.samples
+            if (stopRequested.get() || audio.isEmpty()) return
 
-        Log.i(TAG, "text: $text")
-        val genConfig = GenerationConfig(sid = TtsEngine.speakerId, speed = engineSpeed)
-        var genText = text
-        if (TtsEngine.usePhonemize) {
-            // Phonemize outside of sherpa-onnx with piper-phonemize and pass
-            // the phoneme codepoints. The espeak-ng voice is taken from the
-            // model metadata.
-            genConfig.phonemeCodepoints = TtsEngine.phonemize(text)
-            // The text has already been phonemized; pass an empty string.
-            genText = ""
-        }
-        tts.generateWithConfigAndCallback(
-            text = genText,
-            config = genConfig,
-            callback = ttsCallback,
-        )
+            val maxBytes = callback.maxBufferSize
+            val chunkBytes = maxBytes - (maxBytes % 2)
+            if (chunkBytes < 2) throw IllegalStateException("TTS callback buffer too small: $maxBytes")
 
-        callback.done()
-    }
-
-    private fun floatArrayToByteArray(audio: FloatArray): ByteArray {
-        // byteArray is actually a ShortArray
-        val byteArray = ByteArray(audio.size * 2)
-        for (i in audio.indices) {
-            val sample = (audio[i] * 32767).toInt()
-            byteArray[2 * i] = sample.toByte()
-            byteArray[2 * i + 1] = (sample shr 8).toByte()
+            // Reuse one bounded PCM buffer; do not duplicate the entire audio as a ByteArray.
+            val pcmBuffer = ByteArray(chunkBytes)
+            val samplesPerChunk = chunkBytes / 2
+            var sampleOffset = 0
+            while (sampleOffset < audio.size && !stopRequested.get()) {
+                val sampleCount = minOf(samplesPerChunk, audio.size - sampleOffset)
+                val byteCount = sampleCount * 2
+                for (i in 0 until sampleCount) {
+                    val normalized = audio[sampleOffset + i].coerceIn(-1.0f, 1.0f)
+                    val pcm = (normalized * 32767.0f).toInt()
+                    val out = i * 2
+                    pcmBuffer[out] = (pcm and 0xff).toByte()
+                    pcmBuffer[out + 1] = ((pcm shr 8) and 0xff).toByte()
+                }
+                val status = callback.audioAvailable(pcmBuffer, 0, byteCount)
+                if (status != TextToSpeech.SUCCESS) {
+                    Log.i(TAG, "Android TTS stopped accepting audio: status=$status")
+                    break
+                }
+                sampleOffset += sampleCount
+            }
+            Log.i(TAG, "Audio delivery finished: samples=$sampleOffset/${audio.size}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Full-buffer TTS synthesis failed", e)
+            callback.error()
+        } finally {
+            // Android requires done() after start() and/or error(), including stop paths.
+            callback.done()
         }
-        return byteArray
     }
 }
